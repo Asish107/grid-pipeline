@@ -44,3 +44,15 @@ models:
 
   - name: fct_generation_mix_hourly
     description: Net generation per (hour, region, fuel group), for the generation-mix chart.
+
+  - name: dim_region
+    description: Every EIA respondent with region_type = balancing_authority or rollup.
+    columns:
+      - name: region_code
+        data_tests: [unique, not_null]
+      - name: region_type
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['balancing_authority', 'rollup']

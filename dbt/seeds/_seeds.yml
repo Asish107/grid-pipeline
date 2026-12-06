@@ -1,0 +1,15 @@
+version: 2
+
+seeds:
+  - name: eia_rollup_regions
+    description: >
+      The 14 EIA respondents that are roll-ups (sums of balancing authorities), not
+      grid operators themselves. Everything not listed here is a balancing authority.
+      Source: EIA-930 region list. Update by hand if EIA adds a region.
+    config:
+      column_types:
+        region_code: varchar
+        region_name: varchar
+    columns:
+      - name: region_code
+        data_tests: [unique, not_null]

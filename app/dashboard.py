@@ -23,9 +23,6 @@ SERIES_COLORS = ["#257de0", "#f47230", "#00b894"]
 BAR_COLOR = "#257de0"
 PROVISIONAL_FILL = "#9c9c9c"
 
-# EIA reports two kinds of "respondent": ~60 real balancing authorities (PJM, ERCO, ...)
-# and 14 roll-ups that add those up (US48 = whole lower 48, TEX = Texas, ...).
-# Ranking them together double-counts, so the dashboard keeps them apart.
 # Generation mix: stack order (bottom -> top) and colours. Baseload at the bottom,
 # weather-driven sources on top. This exact order was run through the palette
 # validator: every adjacent pair passes colour-blind and normal-vision separation.
@@ -33,10 +30,9 @@ FUELS = ["Nuclear", "Coal", "Hydro", "Natural gas", "Wind", "Solar", "Other"]
 FUEL_COLORS = ["#6a4ce2", "#ee7fac", "#257de0", "#f47230", "#00b894", "#f2a600", "#008a17"]
 LOW_CARBON = {"Nuclear", "Hydro", "Wind", "Solar"}
 
-AGGREGATES = {
-    "US48", "CAL", "CAR", "CENT", "FLA", "MIDA", "MIDW",
-    "NE", "NW", "NY", "SE", "SW", "TEN", "TEX",
-}
+# EIA reports two kinds of "respondent": ~60 real balancing authorities (PJM, ERCO, ...)
+# and 14 roll-ups that add those up (US48, TEX, ...). dbt labels each row with
+# region_type ('balancing_authority' or 'rollup'), so the dashboard reads it from the data.
 
 
 # ---------------------------------------------------------------- data access
@@ -64,7 +60,7 @@ def load_regions() -> pd.DataFrame:
     """Every region with its latest *settled* demand (newest hour minus the provisional window)."""
     return query(f"""
         with d as (
-            select region_code, region_name, period_utc, demand_mwh
+            select region_code, region_name, region_type, period_utc, demand_mwh
             from grid.fct_grid_hourly
             where period_utc >= {NOW_UTC} - interval '3' day
               and demand_mwh is not null
@@ -73,7 +69,7 @@ def load_regions() -> pd.DataFrame:
             select region_code, max(period_utc) as newest_hour
             from d group by region_code
         )
-        select d.region_code, d.region_name, d.demand_mwh, d.period_utc, n.newest_hour
+        select d.region_code, d.region_name, d.region_type, d.demand_mwh, d.period_utc, n.newest_hour
         from d
         join newest n on n.region_code = d.region_code
         where d.period_utc = n.newest_hour - interval '{PROVISIONAL_HOURS}' hour
@@ -219,7 +215,7 @@ def mix_chart(mix: pd.DataFrame) -> alt.LayerChart:
 
 
 def regions_chart(regions: pd.DataFrame, top_n: int = 15) -> alt.Chart:
-    top = regions[~regions["region_code"].isin(AGGREGATES)].head(top_n).copy()
+    top = regions[regions["region_type"] == "balancing_authority"].head(top_n).copy()
     top["label"] = top["region_code"] + " · " + top["region_name"].str.slice(0, 34)
     return alt.Chart(top).mark_bar(color=BAR_COLOR, cornerRadiusEnd=4, height=14).encode(
         x=alt.X("demand_mwh:Q", title="Demand MWh (latest settled hour)", axis=alt.Axis(format=",.0f", gridOpacity=0.15)),
@@ -247,11 +243,12 @@ if regions.empty:
     st.stop()
 
 # Filters: one row above everything they control.
+rollups = set(regions.loc[regions["region_type"] == "rollup", "region_code"])
 labels = {
-    r.region_code: f"{r.region_code} · {r.region_name}" + (" (region total)" if r.region_code in AGGREGATES else "")
+    r.region_code: f"{r.region_code} · {r.region_name}" + (" (region total)" if r.region_code in rollups else "")
     for r in regions.itertuples()
 }
-codes = sorted(labels, key=lambda c: (c not in AGGREGATES, c != "US48", c))  # US48, roll-ups, then BAs
+codes = sorted(labels, key=lambda c: (c not in rollups, c != "US48", c))  # US48, roll-ups, then BAs
 f1, f2, _ = st.columns([2, 1, 2])
 region = f1.selectbox(
     "Region", codes, index=codes.index("PJM") if "PJM" in codes else 0, format_func=labels.get
