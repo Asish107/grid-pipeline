@@ -3,7 +3,10 @@ name = "grid-pipeline"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
+    "altair>=6.3.0",
     "botocore[crt]>=1.44.19",
     "dbt-athena>=1.11.3",
     "dbt-core>=1.12.8",
+    "pyathena[pandas]>=3.34.0",
+    "streamlit>=1.68.0",
 ]
