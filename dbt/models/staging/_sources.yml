@@ -1,0 +1,10 @@
+version: 2
+
+sources:
+  - name: grid_raw
+    description: Raw EIA data exactly as the Lambda landed it (Glue table built by Terraform).
+    tables:
+      - name: eia_region_hourly
+        description: >
+          One row per (hour, region, metric) per Lambda run. Every run re-pulls the last
+          72 hours, so the same hour appears many times; ingested_at says which copy is newest.

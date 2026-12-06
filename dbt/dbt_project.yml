@@ -1,0 +1,15 @@
+name: grid
+version: "1.0.0"
+profile: grid
+
+model-paths: ["models"]
+test-paths: ["tests"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  grid:
+    staging:
+      +materialized: view      # thin cleanup layer, costs nothing to store
+    marts:
+      +materialized: table     # overridden per model where needed

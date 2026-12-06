@@ -1,0 +1,9 @@
+[project]
+name = "grid-pipeline"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "botocore[crt]>=1.44.19",
+    "dbt-athena>=1.11.3",
+    "dbt-core>=1.12.8",
+]

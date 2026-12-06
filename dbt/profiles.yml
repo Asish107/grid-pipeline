@@ -1,0 +1,30 @@
+# dbt looks for profiles.yml in the current folder first, so run dbt from here.
+# The account ID comes from an environment variable so it never lands in git:
+#   export AWS_ACCOUNT_ID=$(aws sts get-caller-identity --profile rag --query Account --output text)
+grid:
+  target: dev
+  outputs:
+    dev:
+      type: athena
+      aws_profile_name: rag
+      region_name: us-east-1
+      database: awsdatacatalog          # the Glue Data Catalog
+      schema: grid                      # Glue database dbt creates for its models
+      work_group: grid-pipeline         # keeps the 1 GB per-query cost guard
+      s3_staging_dir: "s3://grid-athena-results-{{ env_var('AWS_ACCOUNT_ID') }}/dbt-staging/"
+      s3_data_dir: "s3://grid-curated-{{ env_var('AWS_ACCOUNT_ID') }}/dbt/"
+      s3_data_naming: schema_table      # tables land at .../dbt/grid/<table>/
+      threads: 4
+
+    # GitHub Actions: same settings, but credentials come from the OIDC role
+    # (environment variables set by aws-actions/configure-aws-credentials), not a profile.
+    ci:
+      type: athena
+      region_name: us-east-1
+      database: awsdatacatalog
+      schema: grid
+      work_group: grid-pipeline
+      s3_staging_dir: "s3://grid-athena-results-{{ env_var('AWS_ACCOUNT_ID') }}/dbt-staging/"
+      s3_data_dir: "s3://grid-curated-{{ env_var('AWS_ACCOUNT_ID') }}/dbt/"
+      s3_data_naming: schema_table
+      threads: 4

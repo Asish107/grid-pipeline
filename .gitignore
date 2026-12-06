@@ -1,0 +1,15 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+backend.hcl
+
+# Python
+.venv/
+__pycache__/
+.env
+
+# local data
+data/

@@ -1,0 +1,44 @@
+name: dbt hourly
+
+on:
+  schedule:
+    # :40 past every hour (UTC): 25 minutes after the Lambda lands new data at :15.
+    # GitHub can start scheduled runs a few minutes late; that's fine here.
+    - cron: "40 * * * *"
+  workflow_dispatch: # adds a "Run workflow" button for manual runs
+
+permissions:
+  id-token: write # lets the job ask GitHub for an OIDC token (to assume the AWS role)
+  contents: read
+
+concurrency:
+  group: dbt-hourly
+  cancel-in-progress: false # never kill a run halfway through an Iceberg merge
+
+jobs:
+  dbt-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install Python deps (exact versions from uv.lock)
+        run: uv sync --frozen
+
+      - name: Get temporary AWS credentials (OIDC, no stored keys)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Account ID for profiles.yml
+        run: echo "AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)" >> "$GITHUB_ENV"
+
+      - name: dbt build (models + tests)
+        working-directory: dbt
+        run: uv run dbt build --target ci
