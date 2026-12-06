@@ -26,6 +26,13 @@ PROVISIONAL_FILL = "#9c9c9c"
 # EIA reports two kinds of "respondent": ~60 real balancing authorities (PJM, ERCO, ...)
 # and 14 roll-ups that add those up (US48 = whole lower 48, TEX = Texas, ...).
 # Ranking them together double-counts, so the dashboard keeps them apart.
+# Generation mix: stack order (bottom -> top) and colours. Baseload at the bottom,
+# weather-driven sources on top. This exact order was run through the palette
+# validator: every adjacent pair passes colour-blind and normal-vision separation.
+FUELS = ["Nuclear", "Coal", "Hydro", "Natural gas", "Wind", "Solar", "Other"]
+FUEL_COLORS = ["#6a4ce2", "#ee7fac", "#257de0", "#f47230", "#00b894", "#f2a600", "#008a17"]
+LOW_CARBON = {"Nuclear", "Hydro", "Wind", "Solar"}
+
 AGGREGATES = {
     "US48", "CAL", "CAR", "CENT", "FLA", "MIDA", "MIDW",
     "NE", "NW", "NY", "SE", "SW", "TEN", "TEX",
@@ -79,6 +86,19 @@ def load_region_series(region_code: str, days: int) -> pd.DataFrame:
         f"""
         select period_utc, demand_mwh, demand_forecast_mwh, net_generation_mwh
         from grid.fct_grid_hourly
+        where region_code = %(region)s
+          and period_utc >= {NOW_UTC} - interval '{int(days)}' day
+        order by period_utc
+        """,
+        {"region": region_code},
+    )
+
+
+def load_mix(region_code: str, days: int) -> pd.DataFrame:
+    return query(
+        f"""
+        select period_utc, fuel_group, value_mwh
+        from grid.fct_generation_mix_hourly
         where region_code = %(region)s
           and period_utc >= {NOW_UTC} - interval '{int(days)}' day
         order by period_utc
@@ -163,6 +183,39 @@ def demand_chart(wide: pd.DataFrame, provisional_from: pd.Timestamp) -> alt.Laye
     ).transform_filter(hover)
 
     return (band + band_label + lines + rule + points).properties(height=380)
+
+
+def mix_chart(mix: pd.DataFrame) -> alt.LayerChart:
+    """Stacked area of generation by fuel group, one crosshair + tooltip per hour."""
+    order = {f: i for i, f in enumerate(FUELS)}
+    long = mix.assign(stack_order=mix["fuel_group"].map(order))
+    color = alt.Color(
+        "fuel_group:N",
+        scale=alt.Scale(domain=FUELS, range=FUEL_COLORS),
+        sort=FUELS,
+        legend=alt.Legend(title=None, orient="top", direction="horizontal"),
+    )
+    areas = alt.Chart(long).mark_area(
+        interpolate="monotone", stroke="white", strokeWidth=1  # thin surface gap between layers
+    ).encode(
+        x=utc_x(),
+        y=alt.Y("mwh:Q", stack="zero", title="MWh", axis=alt.Axis(format=",.0f", gridOpacity=0.15)),
+        color=color,
+        order=alt.Order("stack_order:Q", sort="ascending"),
+    )
+
+    wide = long.pivot_table(index=["t", "hour_label"], columns="fuel_group", values="mwh", aggfunc="sum").reset_index()
+    present = [f for f in FUELS if f in wide.columns]
+    wide["Total"] = wide[present].sum(axis=1)
+    hover = alt.selection_point(fields=["t"], nearest=True, on="pointerover", empty=False, clear="pointerout")
+    rule = alt.Chart(wide).mark_rule(color="#666666", strokeWidth=1).encode(
+        x=utc_x(),
+        opacity=alt.condition(hover, alt.value(0.6), alt.value(0)),
+        tooltip=[alt.Tooltip("hour_label:N", title="Hour (UTC)")]
+        + [alt.Tooltip(f"{f}:Q", format=",.0f", title=f"{f} MWh") for f in reversed(present)]
+        + [alt.Tooltip("Total:Q", format=",.0f", title="Total MWh")],
+    ).add_params(hover)
+    return (areas + rule).properties(height=340)
 
 
 def regions_chart(regions: pd.DataFrame, top_n: int = 15) -> alt.Chart:
@@ -259,6 +312,48 @@ st.caption(
     f"Shaded = the last {PROVISIONAL_HOURS} hours. Regions often report a partial number first and correct "
     "it later, so these values may still change. Net generation arrives about a day after demand."
 )
+
+# ---- generation mix
+mix = load_mix(region, days)
+st.subheader("Where the power comes from")
+if mix.empty:
+    st.info("No fuel-type data for this region in the selected window.")
+else:
+    mix["period_utc"] = pd.to_datetime(mix["period_utc"])
+    mix["t"] = mix["period_utc"].dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    mix["hour_label"] = mix["period_utc"].dt.strftime("%b %d %H:00")
+    # Storage is negative while charging; a stacked area can't show below-zero layers,
+    # so clip at 0 here and say so in the caption.
+    mix["mwh"] = mix["value_mwh"].clip(lower=0)
+
+    last_24 = mix[mix["period_utc"] > mix["period_utc"].max() - pd.Timedelta(hours=24)]
+    by_fuel = last_24.groupby("fuel_group")["mwh"].sum()
+    total = by_fuel.sum()
+    m1, m2, m3 = st.columns(3)
+    if total > 0:
+        m1.metric(
+            "Low-carbon share, last 24 h of data",
+            f"{by_fuel[by_fuel.index.isin(LOW_CARBON)].sum() / total:.0%}",
+            help="Nuclear + hydro + wind + solar, as a share of all generation.",
+        )
+        top = by_fuel.idxmax()
+        m2.metric("Largest source", f"{top} ({by_fuel[top] / total:.0%})", help="Share of generation over the same 24 hours.")
+    m3.metric(
+        "Mix data through",
+        mix["period_utc"].max().strftime("%b %d %H:00 UTC"),
+        help="Fuel-type data arrives about a day after demand, so this chart ends earlier.",
+    )
+    st.altair_chart(mix_chart(mix), width="stretch")
+    st.caption(
+        "Net generation by fuel, stacked. Batteries and pumped storage are negative while charging; "
+        "those negative values are shown as 0 here and are grouped under Other."
+    )
+    with st.expander("Generation mix table"):
+        st.dataframe(
+            mix.pivot_table(index="hour_label", columns="fuel_group", values="value_mwh", aggfunc="sum", sort=False)
+            .reindex(columns=[f for f in FUELS if f in set(mix["fuel_group"])]),
+            width="stretch",
+        )
 
 # ---- regions ranking
 st.subheader("Largest balancing authorities by demand")

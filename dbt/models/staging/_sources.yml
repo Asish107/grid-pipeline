@@ -8,3 +8,7 @@ sources:
         description: >
           One row per (hour, region, metric) per Lambda run. Every run re-pulls the last
           72 hours, so the same hour appears many times; ingested_at says which copy is newest.
+      - name: eia_fuel_type_hourly
+        description: >
+          Net generation by fuel type, one row per (hour, region, fuel) per Lambda run.
+          Same 72-hour re-pull as region data, so duplicates are expected here too.

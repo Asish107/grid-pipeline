@@ -6,9 +6,24 @@ from datetime import datetime, timedelta, timezone
 
 import boto3
 
-EIA_URL = "https://api.eia.gov/v2/electricity/rto/region-data/data/"
+EIA_BASE = "https://api.eia.gov/v2/electricity/rto/"
 PAGE_SIZE = 5000
-LOOKBACK_HOURS = 72  # NG/TI arrive ~24h late, so re-pull 3 days each run
+LOOKBACK_HOURS = 72  # NG/TI and fuel data arrive ~24h late, so re-pull 3 days each run
+
+# Each EIA dataset we pull: API route, the column that identifies a series
+# within a region (used for stable paging order), and where it lands in S3.
+DATASETS = {
+    "region": {
+        "route": "region-data/data/",
+        "series_col": "type",  # D, DF, NG, TI
+        "prefix": "eia/region_hourly",
+    },
+    "fuel_type": {
+        "route": "fuel-type-data/data/",
+        "series_col": "fueltype",  # NG, COL, NUC, WND, SUN, ...
+        "prefix": "eia/fuel_type_hourly",
+    },
+}
 
 s3 = boto3.client("s3")
 ssm = boto3.client("ssm")
@@ -19,7 +34,7 @@ def get_api_key():
     return resp["Parameter"]["Value"]
 
 
-def fetch_page(api_key, start, end, offset):
+def fetch_page(api_key, route, series_col, start, end, offset):
     params = {
         "api_key": api_key,
         "frequency": "hourly",
@@ -30,14 +45,34 @@ def fetch_page(api_key, start, end, offset):
         "sort[0][direction]": "asc",
         "sort[1][column]": "respondent",
         "sort[1][direction]": "asc",
-        "sort[2][column]": "type",
+        "sort[2][column]": series_col,
         "sort[2][direction]": "asc",
         "offset": offset,
         "length": PAGE_SIZE,
     }
-    url = EIA_URL + "?" + urllib.parse.urlencode(params)
+    url = EIA_BASE + route + "?" + urllib.parse.urlencode(params)
     with urllib.request.urlopen(url, timeout=30) as r:
         return json.load(r)["response"]
+
+
+def pull(api_key, dataset, start, end):
+    rows, offset = [], 0
+    while True:
+        page = fetch_page(api_key, dataset["route"], dataset["series_col"], start, end, offset)
+        rows.extend(page["data"])
+        offset += PAGE_SIZE
+        if offset >= int(page["total"]):
+            return rows
+
+
+def land(rows, prefix, now):
+    # NDJSON: one JSON object per line, which is what Athena can read.
+    # ingested_at lets dbt keep the newest copy of each hour later.
+    ingested_at = now.isoformat()
+    body = "\n".join(json.dumps({**row, "ingested_at": ingested_at}) for row in rows)
+    key = f"{prefix}/run_date={now:%Y-%m-%d}/run_{now:%Y%m%dT%H%M%S}Z.json"
+    s3.put_object(Bucket=os.environ["RAW_BUCKET"], Key=key, Body=body)
+    return key
 
 
 def handler(event, context):
@@ -46,19 +81,18 @@ def handler(event, context):
     start = (now - timedelta(hours=LOOKBACK_HOURS)).strftime("%Y-%m-%dT%H")
     end = now.strftime("%Y-%m-%dT%H")
 
-    rows, offset = [], 0
-    while True:
-        page = fetch_page(api_key, start, end, offset)
-        rows.extend(page["data"])
-        offset += PAGE_SIZE
-        if offset >= int(page["total"]):
-            break
+    # One dataset failing must not stop the other from landing,
+    # but the run as a whole must still fail so the error shows up in Lambda metrics.
+    results, errors = {}, {}
+    for name, dataset in DATASETS.items():
+        try:
+            rows = pull(api_key, dataset, start, end)
+            results[name] = {"rows": len(rows), "key": land(rows, dataset["prefix"], now)}
+        except Exception as exc:
+            errors[name] = repr(exc)
 
-    # NDJSON: one JSON object per line, which is what Athena can read.
-    # ingested_at lets dbt keep the newest copy of each hour later.
-    ingested_at = now.isoformat()
-    body = "\n".join(json.dumps({**row, "ingested_at": ingested_at}) for row in rows)
-
-    key = f"eia/region_hourly/run_date={now:%Y-%m-%d}/run_{now:%Y%m%dT%H%M%S}Z.json"
-    s3.put_object(Bucket=os.environ["RAW_BUCKET"], Key=key, Body=body)
-    return {"rows": len(rows), "start": start, "end": end, "key": key}
+    summary = {"start": start, "end": end, "results": results, "errors": errors}
+    print(json.dumps(summary))
+    if errors:
+        raise RuntimeError(f"EIA ingest failed for: {sorted(errors)}")
+    return summary

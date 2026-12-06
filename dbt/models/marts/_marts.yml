@@ -17,3 +17,30 @@ models:
 
   - name: fct_grid_hourly
     description: One row per (hour, region) with demand, forecast, generation and interchange as columns.
+
+  - name: fct_fuel_hourly
+    description: Deduplicated net generation by fuel code, newest copy of each (hour, region, fuel).
+    columns:
+      - name: period_utc
+        data_tests: [not_null]
+      - name: region_code
+        data_tests: [not_null]
+      - name: fuel_group
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Natural gas', 'Coal', 'Nuclear', 'Hydro', 'Wind', 'Solar', 'Other']
+      - name: fuel_code
+        data_tests:
+          - not_null
+          - accepted_values:
+              # EIA adds codes now and then; a new one should be looked at, not break the build.
+              config:
+                severity: warn
+              arguments:
+                values: ['NG', 'COL', 'NUC', 'WAT', 'WND', 'WNB', 'SUN', 'SNB', 'OIL', 'GEO',
+                         'OTH', 'UNK', 'BAT', 'PS', 'OES', 'UES']
+
+  - name: fct_generation_mix_hourly
+    description: Net generation per (hour, region, fuel group), for the generation-mix chart.
