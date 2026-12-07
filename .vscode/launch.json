@@ -6,7 +6,25 @@
       "type": "debugpy",
       "request": "launch",
       "program": "${workspaceFolder}/scripts/walkthrough_ingest.py",
-      "args": ["--no-pause"],
+      "args": [
+        "--no-pause"
+      ],
+      "cwd": "${workspaceFolder}",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "Debug the dashboard (Streamlit)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "streamlit",
+      "args": [
+        "run",
+        "app/dashboard.py",
+        "--server.port=8505",
+        "--server.headless=false"
+      ],
       "cwd": "${workspaceFolder}",
       "python": "${workspaceFolder}/.venv/bin/python",
       "console": "integratedTerminal",

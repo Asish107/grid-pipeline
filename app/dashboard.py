@@ -40,10 +40,14 @@ LOW_CARBON = {"Nuclear", "Hydro", "Wind", "Solar"}
 
 @st.cache_resource
 def athena():
+    # On your laptop: the `rag` profile. On Streamlit Community Cloud there is no
+    # profile; the read-only user's keys come from the app's secrets, which
+    # Streamlit exposes as AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY env vars.
+    profile = None if os.getenv("AWS_ACCESS_KEY_ID") else os.getenv("AWS_PROFILE", "rag")
     return connect(
         work_group=WORKGROUP,
         region_name=REGION,
-        profile_name=os.getenv("AWS_PROFILE", "rag"),
+        profile_name=profile,
         cursor_class=PandasCursor,
     )
 

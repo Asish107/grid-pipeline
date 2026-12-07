@@ -1,0 +1,5 @@
+# Streamlit Community Cloud installs from here (it checks the app folder first),
+# so the hosted dashboard skips dbt and its heavy dependencies.
+streamlit==1.68.0
+pyathena[pandas]==3.34.0
+altair==6.3.0
