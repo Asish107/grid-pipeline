@@ -38,17 +38,33 @@ LOW_CARBON = {"Nuclear", "Hydro", "Wind", "Solar"}
 # ---------------------------------------------------------------- data access
 
 
+def aws_credentials() -> dict:
+    """Which AWS login to use.
+
+    Streamlit Community Cloud: the read-only user's keys from the app's Secrets,
+    passed in explicitly. Explicit keys stop boto3 from mixing in anything else
+    it finds in the host's environment (e.g. a stray AWS_SESSION_TOKEN, which
+    makes AWS reject the request as "security token ... is invalid").
+    Your laptop: no secrets file, so use the `rag` profile.
+    """
+    try:
+        if "AWS_ACCESS_KEY_ID" in st.secrets:
+            return {
+                "aws_access_key_id": st.secrets["AWS_ACCESS_KEY_ID"].strip(),
+                "aws_secret_access_key": st.secrets["AWS_SECRET_ACCESS_KEY"].strip(),
+            }
+    except Exception:  # no secrets.toml on this machine
+        pass
+    return {"profile_name": os.getenv("AWS_PROFILE", "rag")}
+
+
 @st.cache_resource
 def athena():
-    # On your laptop: the `rag` profile. On Streamlit Community Cloud there is no
-    # profile; the read-only user's keys come from the app's secrets, which
-    # Streamlit exposes as AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY env vars.
-    profile = None if os.getenv("AWS_ACCESS_KEY_ID") else os.getenv("AWS_PROFILE", "rag")
     return connect(
         work_group=WORKGROUP,
         region_name=REGION,
-        profile_name=profile,
         cursor_class=PandasCursor,
+        **aws_credentials(),
     )
 
 
