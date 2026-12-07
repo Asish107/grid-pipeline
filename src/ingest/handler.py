@@ -75,6 +75,31 @@ def land(rows, prefix, now):
     return key
 
 
+def trigger_dbt():
+    """Start the dbt workflow on GitHub right after new data lands.
+
+    Uses GitHub's workflow_dispatch API (the same thing as clicking "Run workflow").
+    The token can only start workflows in this one repo; it lives in SSM, not in code.
+    """
+    token = ssm.get_parameter(Name=os.environ["GITHUB_TOKEN_PARAM"], WithDecryption=True)["Parameter"]["Value"]
+    url = (
+        f"https://api.github.com/repos/{os.environ['GITHUB_REPO']}"
+        f"/actions/workflows/{os.environ['GITHUB_WORKFLOW']}/dispatches"
+    )
+    req = urllib.request.Request(
+        url,
+        data=json.dumps({"ref": "main"}).encode(),
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return r.status  # 204 = accepted
+
+
 def handler(event, context):
     api_key = get_api_key()
     now = datetime.now(timezone.utc)
@@ -91,8 +116,15 @@ def handler(event, context):
         except Exception as exc:
             errors[name] = repr(exc)
 
+    # Chain the next step: if any new data landed, ask GitHub to run dbt now.
+    if results and os.environ.get("GITHUB_TOKEN_PARAM"):
+        try:
+            results["dbt_trigger"] = {"status": trigger_dbt()}
+        except Exception as exc:
+            errors["dbt_trigger"] = repr(exc)
+
     summary = {"start": start, "end": end, "results": results, "errors": errors}
     print(json.dumps(summary))
     if errors:
-        raise RuntimeError(f"EIA ingest failed for: {sorted(errors)}")
+        raise RuntimeError(f"Ingest run failed for: {sorted(errors)}")
     return summary

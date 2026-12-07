@@ -1,11 +1,14 @@
 name: dbt hourly
 
 on:
+  # Main trigger: the ingest Lambda calls workflow_dispatch right after it lands
+  # new data (about :15 past every hour), so dbt runs as soon as the data exists.
+  workflow_dispatch: # also the "Run workflow" button for manual runs
+
+  # Backup only: GitHub's scheduler is best-effort and can delay or skip runs,
+  # so it isn't the main trigger. Every 6 hours, in case the Lambda's trigger fails.
   schedule:
-    # :40 past every hour (UTC): 25 minutes after the Lambda lands new data at :15.
-    # GitHub can start scheduled runs a few minutes late; that's fine here.
-    - cron: "40 * * * *"
-  workflow_dispatch: # adds a "Run workflow" button for manual runs
+    - cron: "40 */6 * * *"
 
 permissions:
   id-token: write # lets the job ask GitHub for an OIDC token (to assume the AWS role)
